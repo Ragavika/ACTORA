@@ -1,5 +1,4 @@
 # ACTORA
-
 ## Problem Statement
 Procrastination is a common barrier to productivity. ACTORA helps users overcome it by converting natural language instructions and voice commands into actionable tasks, structured plans, scheduled reminders, and executable actions.
 
