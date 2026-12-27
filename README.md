@@ -93,16 +93,12 @@ actora/
    ```
 
 ## Environment Variable Configuration
-Copy the example files and edit as needed:
-- Backend: `backend/.env.example` -> `backend/.env`
-- Frontend: `frontend/.env.example` -> `frontend/.env`
-
-Create an `actora` database in PostgreSQL, then set `DATABASE_URL` in
-`backend/.env` to `postgresql+psycopg://USER:PASSWORD@localhost:5432/actora`,
-replacing the placeholders with your local PostgreSQL user and password. URL-encode
-special characters in the password. If `backend/.env` already exists, add this
-setting without overwriting your existing API key. Do not commit `.env`. The
-backend creates the task and chat-history tables on startup.
+Create `backend/.env` locally and set `DATABASE_URL` to
+`postgresql+psycopg://USER:PASSWORD@localhost:5432/actora`, replacing the
+placeholders with your PostgreSQL user and password. URL-encode special
+characters in the password. Set `SARVAM_API_KEY` if you use AI/voice features.
+Do not commit `.env`. The backend creates the task and chat-history tables on
+startup.
 
 For local development, the frontend defaults to the backend on port 8001 using
 the current page's hostname. If setting `VITE_API_BASE_URL` in `frontend/.env`,
@@ -120,9 +116,14 @@ and chat history; later accounts start with their own private data.
 
 The session cookie is same-site. For production, serve the frontend and API
 from the same site (for example, proxy `/api` through the frontend domain) so
-browsers will send the cookie. Set `VITE_API_BASE_URL` to that API address and
-set `FRONTEND_URL` to the exact frontend origin. Set `APP_ENV=production` in
-the backend deployment to enable the cookie's `Secure` flag.
+browsers will send the cookie. Set `FRONTEND_URL` to the exact frontend origin.
+Set `APP_ENV=production` in the backend deployment to enable the cookie's
+`Secure` flag.
+
+The Vercel frontend project should use `frontend/` as its Root Directory. Its
+`vercel.json` proxies `/api/*` to the FastAPI deployment, and production
+frontend requests use the same-origin `/api` path so the session cookie works.
+Update the rewrite destination if the backend's Vercel domain changes.
 
 Tasks, text chat messages, and voice transcripts are stored in PostgreSQL. Raw
 audio recordings are held temporarily in memory for transcription and are not
