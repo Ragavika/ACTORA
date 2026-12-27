@@ -85,6 +85,7 @@ export function useAudioRecorder() {
     if (schedule.timezone) form.append('timezone', schedule.timezone)
     if (schedule.frequency) form.append('frequency', schedule.frequency)
     if (schedule.weekdays) form.append('weekdays', JSON.stringify(schedule.weekdays))
+    if (schedule.conversationId) form.append('conversation_id', schedule.conversationId)
     try {
       const response = await api.post('/voice/process', form)
       setStatus('done')

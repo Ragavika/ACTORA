@@ -125,6 +125,10 @@ The Vercel frontend project should use `frontend/` as its Root Directory. Its
 frontend requests use the same-origin `/api` path so the session cookie works.
 Update the rewrite destination if the backend's Vercel domain changes.
 
+AI chat history is saved as separate conversations. The existing single chat
+is retained as “Previous chat”; conversations can be reopened, renamed, or
+deleted from the assistant's chat list.
+
 Tasks, text chat messages, and voice transcripts are stored in PostgreSQL. Raw
 audio recordings are held temporarily in memory for transcription and are not
 saved to disk or to the database.
@@ -162,6 +166,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
 - Individual account registration, login, logout, and private task/chat data.
 - Deadline timeline, daily/weekday/weekly/monthly recurrence, and stop controls.
 - Optional browser reminders while the app is open.
+- Separate, saved AI conversations with rename and delete controls.
 - FastAPI backend with PostgreSQL persistence for tasks, chats, and voice transcripts.
 - Sarvam 105B chat, Saaras v4 speech-to-text, and Bulbul v4-flash text-to-speech.
 - Voice recordings are not retained after processing.

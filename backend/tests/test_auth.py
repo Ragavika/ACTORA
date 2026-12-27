@@ -91,6 +91,13 @@ class AuthenticationTests(unittest.TestCase):
             ["My old task"],
         )
         self.assertEqual(len(alice.get("/api/ai/history").json()["data"]), 1)
+        previous_chats = alice.get("/api/ai/conversations").json()["data"]
+        self.assertEqual(len(previous_chats), 1)
+        self.assertEqual(previous_chats[0]["title"], "Previous chat")
+        previous_messages = alice.get(
+            f"/api/ai/conversations/{previous_chats[0]['id']}/messages"
+        ).json()["data"]
+        self.assertEqual([message["content"] for message in previous_messages], ["Old chat"])
 
         task_response = alice.post(
             "/api/tasks",
@@ -122,6 +129,66 @@ class AuthenticationTests(unittest.TestCase):
             200,
         )
         self.assertEqual(len(alice.get("/api/tasks").json()["data"]), 2)
+
+    def test_chat_conversations_can_be_reopened_renamed_and_deleted_per_user(self):
+        registration = self.client.post(
+            "/api/auth/register",
+            json={"email": "chats@example.com", "password": "chats-password"},
+        )
+        self.assertEqual(registration.status_code, 200)
+        created = self.client.post("/api/ai/conversations")
+        self.assertEqual(created.status_code, 200)
+        conversation_id = created.json()["data"]["id"]
+        self.assertEqual(created.json()["data"]["title"], "New chat")
+
+        with (
+            patch("app.api.routes.ai.settings.sarvam_api_key", "test-key"),
+            patch(
+                "app.api.routes.ai.llm.generate",
+                new_callable=AsyncMock,
+                return_value={"choices": [{"message": {"content": "Here is a plan."}}]},
+            ),
+        ):
+            chat_response = self.client.post(
+                "/api/ai/chat",
+                json={"prompt": "Plan a garden", "conversation_id": conversation_id},
+            )
+        self.assertEqual(chat_response.status_code, 200, chat_response.text)
+        self.assertEqual(chat_response.json()["conversation"]["title"], "Plan a garden")
+
+        messages = self.client.get(
+            f"/api/ai/conversations/{conversation_id}/messages"
+        ).json()["data"]
+        self.assertEqual([message["content"] for message in messages], ["Plan a garden", "Here is a plan."])
+
+        renamed = self.client.patch(
+            f"/api/ai/conversations/{conversation_id}",
+            json={"title": "Garden plans"},
+        )
+        self.assertEqual(renamed.status_code, 200)
+        self.assertEqual(renamed.json()["data"]["title"], "Garden plans")
+
+        other_user = TestClient(self.client.app)
+        self.assertEqual(
+            other_user.post(
+                "/api/auth/register",
+                json={"email": "other-chats@example.com", "password": "other-password"},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(other_user.get("/api/ai/conversations").json()["data"], [])
+        self.assertEqual(
+            other_user.get(f"/api/ai/conversations/{conversation_id}/messages").status_code,
+            404,
+        )
+        self.assertEqual(
+            other_user.delete(f"/api/ai/conversations/{conversation_id}").status_code,
+            404,
+        )
+        other_user.close()
+
+        self.assertEqual(self.client.delete(f"/api/ai/conversations/{conversation_id}").status_code, 200)
+        self.assertEqual(self.client.get("/api/ai/conversations").json()["data"], [])
 
     def test_task_routes_require_authentication(self):
         self.assertEqual(self.client.get("/api/tasks").status_code, 401)
@@ -281,6 +348,7 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(task["title"], "Review weekly notes")
         self.assertEqual(task["recurrence_frequency"], "weekly")
         self.assertEqual(task["due_at"], due_at)
+        self.assertEqual(response.json()["conversation"]["title"], "Review weekly notes")
 
 
 if __name__ == "__main__":

@@ -38,6 +38,16 @@ def ensure_user_ownership_columns(engine: Engine) -> None:
                 connection.execute(text(
                     f'ALTER TABLE "tasks" ADD COLUMN "{column_name}" {column_type}'
                 ))
+        chat_columns = {column["name"] for column in inspect(connection).get_columns("chat_messages")}
+        if "conversation_id" not in chat_columns:
+            connection.execute(text(
+                'ALTER TABLE "chat_messages" ADD COLUMN conversation_id VARCHAR(36) '
+                'REFERENCES chat_conversations(id) ON DELETE CASCADE'
+            ))
+        connection.execute(text(
+            'CREATE INDEX IF NOT EXISTS "ix_chat_messages_conversation_id" '
+            'ON "chat_messages" (conversation_id)'
+        ))
         connection.execute(text(
             'CREATE INDEX IF NOT EXISTS "ix_tasks_due_at" ON "tasks" (due_at)'
         ))

@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react'
 import api from './services/api'
 import {
   BarChart3, Bell, CalendarDays, Check, CheckCircle2, Clock,
-  ChevronRight, Circle, ListTodo, LogOut, Mic, Plus, Repeat, Search, Send, Sparkles,
+  ChevronRight, Circle, ListTodo, LogOut, Mic, Pencil, Plus, Repeat,
+  Search, Send, Sparkles, Trash2, X,
 } from 'lucide-react'
 import { useAudioRecorder } from './hooks/useAudioRecorder'
 
@@ -42,12 +43,18 @@ function App() {
   const [dataError, setDataError] = useState('')
   const [activeTab, setActiveTab] = useState('All')
   const [assistantMessage, setAssistantMessage] = useState('')
+  const [conversations, setConversations] = useState([])
+  const [activeConversationId, setActiveConversationId] = useState(null)
+  const [conversationBusy, setConversationBusy] = useState(false)
+  const [renamingConversationId, setRenamingConversationId] = useState(null)
+  const [conversationTitleDraft, setConversationTitleDraft] = useState('')
   const [messages, setMessages] = useState([
     { type: 'ai', text: 'Got it! I’ll do this for you.' },
   ])
   const chatThreadRef = useRef(null)
   const legacyCacheUserId = useRef(null)
   const authUserIdRef = useRef(null)
+  const activeConversationIdRef = useRef(null)
   const [isListening, setIsListening] = useState(false)
   const [aiBusy, setAiBusy] = useState(false)
   const [activeNav, setActiveNav] = useState('Tasks')
@@ -85,17 +92,33 @@ function App() {
   useEffect(() => {
     if (!authUser) {
       setTasks([])
+      setConversations([])
+      setActiveConversationId(null)
+      activeConversationIdRef.current = null
+      setConversationBusy(false)
+      setRenamingConversationId(null)
+      setConversationTitleDraft('')
       setMessages([])
       return undefined
     }
     let active = true
+    setConversationBusy(true)
     const loadPersistentData = async () => {
       try {
-        const [taskResponse, historyResponse] = await Promise.all([
+        const [taskResponse, conversationsResponse] = await Promise.all([
           api.get('/tasks'),
-          api.get('/ai/history'),
+          api.get('/ai/conversations'),
         ])
         const loadedTasks = taskResponse.data.data
+        let loadedConversations = conversationsResponse.data.data
+        if (!loadedConversations.length) {
+          const newConversationResponse = await api.post('/ai/conversations')
+          loadedConversations = [newConversationResponse.data.data]
+        }
+        const activeConversation = loadedConversations[0]
+        const historyResponse = await api.get(
+          `/ai/conversations/${activeConversation.id}/messages`
+        )
         const history = historyResponse.data.data
         const canClaimLegacyCache = legacyCacheUserId.current === authUser.id
         const cachedTaskData = canClaimLegacyCache ? localStorage.getItem('actora.tasks') : null
@@ -136,6 +159,9 @@ function App() {
         }
         if (active) {
           setTasks(mergedTasks)
+          setConversations(loadedConversations)
+          setActiveConversationId(activeConversation.id)
+          activeConversationIdRef.current = activeConversation.id
           setMessages(history.length
             ? history.map(message => ({
               type: message.role === 'assistant' ? 'ai' : 'user',
@@ -150,6 +176,9 @@ function App() {
           authUserIdRef.current = null
           setAuthUser(null)
           setTasks([])
+          setConversations([])
+          setActiveConversationId(null)
+          activeConversationIdRef.current = null
           setMessages([])
           setGoal('')
           setAssistantMessage('')
@@ -162,6 +191,8 @@ function App() {
         } else {
           setDataError(error.response?.data?.detail || 'Could not load saved tasks and chat history.')
         }
+      } finally {
+        if (active) setConversationBusy(false)
       }
     }
     loadPersistentData()
@@ -180,6 +211,12 @@ function App() {
       legacyCacheUserId.current = response.data.claimed_legacy_data ? user.id : null
       authUserIdRef.current = user.id
       setTasks([])
+      setConversations([])
+      setActiveConversationId(null)
+      activeConversationIdRef.current = null
+      setConversationBusy(false)
+      setRenamingConversationId(null)
+      setConversationTitleDraft('')
       setMessages([])
       setGoal('')
       setAssistantMessage('')
@@ -189,6 +226,9 @@ function App() {
       setDataError('')
       setAiBusy(false)
       setIsListening(false)
+      setConversationBusy(false)
+      setRenamingConversationId(null)
+      setConversationTitleDraft('')
       setVoiceStatus('')
       setVoiceAudio('')
       setAuthUser(user)
@@ -206,6 +246,12 @@ function App() {
       authUserIdRef.current = null
       setAuthUser(null)
       setTasks([])
+      setConversations([])
+      setActiveConversationId(null)
+      activeConversationIdRef.current = null
+      setConversationBusy(false)
+      setRenamingConversationId(null)
+      setConversationTitleDraft('')
       setMessages([])
       setGoal('')
       setAssistantMessage('')
@@ -285,9 +331,146 @@ function App() {
     return () => window.clearInterval(interval)
   }, [authUser, notificationPermission, tasks])
 
+  const updateConversation = (conversation) => {
+    if (!activeConversationIdRef.current) {
+      activeConversationIdRef.current = conversation.id
+      setActiveConversationId(conversation.id)
+    }
+    setConversations(current => [
+      conversation,
+      ...current.filter(item => item.id !== conversation.id),
+    ])
+  }
+
+  const handleNewChat = async () => {
+    if (conversationBusy || aiBusy) return
+    const userId = authUser.id
+    setConversationBusy(true)
+    try {
+      const response = await api.post('/ai/conversations')
+      if (authUserIdRef.current !== userId) return
+      const conversation = response.data.data
+      updateConversation(conversation)
+      activeConversationIdRef.current = conversation.id
+      setActiveConversationId(conversation.id)
+      setMessages([{ type: 'ai', text: 'How can I help you?' }])
+      setAssistantMessage('')
+      setDataError('')
+    } catch (error) {
+      if (authUserIdRef.current !== userId) return
+      setDataError(error.response?.data?.detail || 'Could not start a new chat.')
+    } finally {
+      if (authUserIdRef.current === userId) setConversationBusy(false)
+    }
+  }
+
+  const handleOpenConversation = async (conversationId) => {
+    if (conversationId === activeConversationIdRef.current || conversationBusy || aiBusy) return
+    const userId = authUser.id
+    setConversationBusy(true)
+    try {
+      const response = await api.get(`/ai/conversations/${conversationId}/messages`)
+      if (authUserIdRef.current !== userId) return
+      activeConversationIdRef.current = conversationId
+      setActiveConversationId(conversationId)
+      setMessages(response.data.data.length
+        ? response.data.data.map(message => ({
+          type: message.role === 'assistant' ? 'ai' : 'user',
+          text: message.content,
+        }))
+        : [{ type: 'ai', text: 'How can I help you?' }])
+      setAssistantMessage('')
+      setDataError('')
+    } catch (error) {
+      if (authUserIdRef.current !== userId) return
+      setDataError(error.response?.data?.detail || 'Could not open this chat.')
+    } finally {
+      if (authUserIdRef.current === userId) setConversationBusy(false)
+    }
+  }
+
+  const beginRenameConversation = (conversation) => {
+    setRenamingConversationId(conversation.id)
+    setConversationTitleDraft(conversation.title)
+  }
+
+  const handleRenameConversation = async (event, conversationId) => {
+    event.preventDefault()
+    const title = conversationTitleDraft.trim()
+    if (!title) {
+      setDataError('Chat title cannot be empty.')
+      return
+    }
+    const userId = authUser.id
+    try {
+      const response = await api.patch(`/ai/conversations/${conversationId}`, { title })
+      if (authUserIdRef.current !== userId) return
+      updateConversation(response.data.data)
+      setRenamingConversationId(null)
+      setConversationTitleDraft('')
+      setDataError('')
+    } catch (error) {
+      if (authUserIdRef.current !== userId) return
+      setDataError(error.response?.data?.detail || 'Could not rename this chat.')
+    }
+  }
+
+  const handleDeleteConversation = async (conversationId) => {
+    if (!window.confirm('Delete this chat and its messages? This cannot be undone.')) return
+    const userId = authUser.id
+    setConversationBusy(true)
+    let conversationDeleted = false
+    try {
+      await api.delete(`/ai/conversations/${conversationId}`)
+      if (authUserIdRef.current !== userId) return
+      conversationDeleted = true
+      const remaining = conversations.filter(item => item.id !== conversationId)
+      setConversations(remaining)
+      setRenamingConversationId(null)
+      setAssistantMessage('')
+      if (activeConversationIdRef.current === conversationId) {
+        activeConversationIdRef.current = null
+        setActiveConversationId(null)
+        setMessages([{ type: 'ai', text: 'How can I help you?' }])
+        if (remaining.length) {
+          const nextConversation = remaining[0]
+          const response = await api.get(`/ai/conversations/${nextConversation.id}/messages`)
+          if (authUserIdRef.current !== userId) return
+          activeConversationIdRef.current = nextConversation.id
+          setActiveConversationId(nextConversation.id)
+          setMessages(response.data.data.length
+            ? response.data.data.map(message => ({
+              type: message.role === 'assistant' ? 'ai' : 'user',
+              text: message.content,
+            }))
+            : [{ type: 'ai', text: 'How can I help you?' }])
+        } else {
+          const response = await api.post('/ai/conversations')
+          if (authUserIdRef.current !== userId) return
+          const newConversation = response.data.data
+          remaining.push(newConversation)
+          activeConversationIdRef.current = newConversation.id
+          setActiveConversationId(newConversation.id)
+          setMessages([{ type: 'ai', text: 'How can I help you?' }])
+        }
+      }
+      setDataError('')
+    } catch (error) {
+      if (authUserIdRef.current !== userId) return
+      setDataError(error.response?.data?.detail || (
+        conversationDeleted
+          ? 'Chat deleted, but could not open another chat.'
+          : 'Could not delete this chat.'
+      ))
+    } finally {
+      if (authUserIdRef.current === userId) setConversationBusy(false)
+    }
+  }
+
   const handleDescribe = async () => {
     if (!goal.trim() || aiBusy) return
     const userId = authUser.id
+    const conversationId = activeConversationIdRef.current
     const prompt = goal.trim()
     const dueAt = new Date(deadline)
     if (!deadline || Number.isNaN(dueAt.getTime())) {
@@ -333,7 +516,12 @@ function App() {
       setDataError('')
 
       try {
-        const res = await api.post('/ai/chat', { prompt })
+        const res = await api.post('/ai/chat', {
+          prompt,
+          conversation_id: conversationId,
+        })
+        if (authUserIdRef.current !== userId) return
+        if (res.data?.conversation) updateConversation(res.data.conversation)
         const body = res.data?.data
         const text = body?.choices?.[0]?.message?.content
           || body?.message
@@ -354,14 +542,20 @@ function App() {
   }
 
   const handleSend = async () => {
-    if (!assistantMessage.trim() || aiBusy) return
+    if (!assistantMessage.trim() || aiBusy || conversationBusy || !activeConversationIdRef.current) return
     const userId = authUser.id
+    const conversationId = activeConversationIdRef.current
     const prompt = assistantMessage.trim()
     setMessages(current => [...current, { type: 'user', text: prompt }])
     setAssistantMessage('')
     setAiBusy(true)
     try {
-      const res = await api.post('/ai/chat', { prompt })
+      const res = await api.post('/ai/chat', {
+        prompt,
+        conversation_id: conversationId,
+      })
+      if (authUserIdRef.current !== userId) return
+      if (res.data?.conversation) updateConversation(res.data.conversation)
       const body = res.data?.data
       const text = body?.choices?.[0]?.message?.content
         || body?.message
@@ -381,6 +575,7 @@ function App() {
 
   const handleVoice = async () => {
     const userId = authUser.id
+    const conversationId = activeConversationIdRef.current
     setIsListening(true)
     setVoiceAudio('')
     setVoiceStatus('Listening... Speak your task for up to 10 seconds.')
@@ -392,8 +587,10 @@ function App() {
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         frequency: repeatFrequency,
         weekdays: weeklyDays,
+        conversationId,
       })
       if (authUserIdRef.current !== userId) return
+      if (result.conversation) updateConversation(result.conversation)
       const transcription = result.transcription
       if (transcription) {
         setMessages(current => [...current, { type: 'user', text: transcription }])
@@ -466,19 +663,6 @@ function App() {
       })
   }
 
-  const handleClearHistory = async () => {
-    const userId = authUser.id
-    try {
-      await api.delete('/ai/history')
-      if (authUserIdRef.current !== userId) return
-      setMessages([{ type: 'ai', text: 'How can I help you?' }])
-      setDataError('')
-    } catch (error) {
-      if (authUserIdRef.current !== userId) return
-      setDataError(error.response?.data?.detail || 'Could not clear chat history.')
-    }
-  }
-
   const visibleTasks = tasks.filter(task => {
     if (activeTab === 'Pending') return task.state === 'pending'
     if (activeTab === 'In Progress') return task.state === 'in_progress'
@@ -505,6 +689,9 @@ function App() {
     if (!second.date) return -1
     return first.date.getTime() - second.date.getTime()
   })
+  const activeConversation = conversations.find(
+    conversation => conversation.id === activeConversationId
+  )
 
   if (!authReady) {
     return <main className="auth-loading"><span className="brand-mark">A</span><p>Checking your session...</p></main>
@@ -690,33 +877,118 @@ function App() {
           {activeNav === 'AI Assistant' && (
             <section className="page-content assistant-page">
               <PageHeading eyebrow="YOUR THOUGHT PARTNER" title="AI assistant" description="Talk through your goals, get unstuck, or turn an idea into a plan." />
-              <section className="panel assistant-panel">
-                <div className="panel-heading assistant-heading">
-                  <div><span className="assistant-avatar"><Sparkles size={17} /></span><span><strong>Actora assistant</strong><small>Here to help you make progress</small></span></div>
-                  <button className="text-button" onClick={handleClearHistory}>Clear chat</button>
-                </div>
-                <div className="assistant-content">
-                  <div className="chat-copy" ref={chatThreadRef} aria-live="polite">
-                    {messages.map((message, index) => (
-                      <div className={`chat-message ${message.type}`} key={index}>
-                        {message.type === 'ai' && <span className="message-avatar"><Sparkles size={14} /></span>}
-                        <div className="chat-bubble">{message.text}</div>
+              <div className="assistant-layout">
+                <aside className="panel conversation-sidebar" aria-label="Saved chats">
+                  <div className="conversation-sidebar-heading">
+                    <strong>Your chats</strong>
+                    <button
+                      className="conversation-new-button"
+                      onClick={handleNewChat}
+                      disabled={conversationBusy || aiBusy}
+                    >
+                      <Plus size={15} /> New chat
+                    </button>
+                  </div>
+                  <div className="conversation-list" aria-busy={conversationBusy}>
+                    {conversations.length ? conversations.map(conversation => (
+                      <div
+                        className={`conversation-row ${conversation.id === activeConversationId ? 'active' : ''}`}
+                        key={conversation.id}
+                      >
+                        {renamingConversationId === conversation.id ? (
+                          <form
+                            className="conversation-rename-form"
+                            onSubmit={event => handleRenameConversation(event, conversation.id)}
+                          >
+                            <input
+                              value={conversationTitleDraft}
+                              onChange={event => setConversationTitleDraft(event.target.value)}
+                              maxLength={120}
+                              aria-label="Chat title"
+                              autoFocus
+                            />
+                            <button type="submit" aria-label="Save chat title"><Check size={14} /></button>
+                            <button
+                              type="button"
+                              aria-label="Cancel renaming chat"
+                              onClick={() => {
+                                setRenamingConversationId(null)
+                                setConversationTitleDraft('')
+                              }}
+                            >
+                              <X size={14} />
+                            </button>
+                          </form>
+                        ) : (
+                          <>
+                            <button
+                              className="conversation-select"
+                              onClick={() => handleOpenConversation(conversation.id)}
+                              disabled={conversationBusy || aiBusy}
+                              aria-current={conversation.id === activeConversationId ? 'page' : undefined}
+                            >
+                              <span>{conversation.title}</span>
+                            </button>
+                            <div className="conversation-actions">
+                              <button
+                                onClick={() => beginRenameConversation(conversation)}
+                                disabled={conversationBusy || aiBusy}
+                                aria-label={`Rename ${conversation.title}`}
+                                title="Rename chat"
+                              >
+                                <Pencil size={13} />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteConversation(conversation.id)}
+                                disabled={conversationBusy || aiBusy}
+                                aria-label={`Delete ${conversation.title}`}
+                                title="Delete chat"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </>
+                        )}
                       </div>
-                    ))}
-                    {aiBusy && <div className="chat-message ai"><span className="message-avatar"><Sparkles size={14} /></span><div className="chat-bubble thinking">Thinking...</div></div>}
+                    )) : (
+                      <div className="conversation-empty">Your saved chats will appear here.</div>
+                    )}
                   </div>
-                  <div className="chat-input">
-                    <input
-                      value={assistantMessage}
-                      onChange={event => setAssistantMessage(event.target.value)}
-                      onKeyDown={event => event.key === 'Enter' && handleSend()}
-                      placeholder="Message your assistant..."
-                      aria-label="Message your assistant"
-                    />
-                    <button onClick={handleSend} aria-label="Send message" disabled={!assistantMessage.trim() || aiBusy}><Send size={17} /></button>
+                </aside>
+                <section className="panel assistant-panel">
+                  <div className="panel-heading assistant-heading">
+                    <div>
+                      <span className="assistant-avatar"><Sparkles size={17} /></span>
+                      <span>
+                        <strong>{activeConversation?.title || 'Actora assistant'}</strong>
+                        <small>{conversationBusy ? 'Loading chat...' : 'Here to help you make progress'}</small>
+                      </span>
+                    </div>
                   </div>
-                </div>
-              </section>
+                  <div className="assistant-content">
+                    <div className="chat-copy" ref={chatThreadRef} aria-live="polite">
+                      {messages.map((message, index) => (
+                        <div className={`chat-message ${message.type}`} key={`${activeConversationId}-${index}`}>
+                          {message.type === 'ai' && <span className="message-avatar"><Sparkles size={14} /></span>}
+                          <div className="chat-bubble">{message.text}</div>
+                        </div>
+                      ))}
+                      {aiBusy && <div className="chat-message ai"><span className="message-avatar"><Sparkles size={14} /></span><div className="chat-bubble thinking">Thinking...</div></div>}
+                    </div>
+                    <div className="chat-input">
+                      <input
+                        value={assistantMessage}
+                        onChange={event => setAssistantMessage(event.target.value)}
+                        onKeyDown={event => event.key === 'Enter' && handleSend()}
+                        placeholder="Message your assistant..."
+                        aria-label="Message your assistant"
+                        disabled={conversationBusy || !activeConversationId}
+                      />
+                      <button onClick={handleSend} aria-label="Send message" disabled={!assistantMessage.trim() || aiBusy || conversationBusy || !activeConversationId}><Send size={17} /></button>
+                    </div>
+                  </div>
+                </section>
+              </div>
               <div className="suggestion-row">
                 <span>Try asking</span>
                 {['Help me prioritize today', 'Break a task into steps'].map(suggestion => (
