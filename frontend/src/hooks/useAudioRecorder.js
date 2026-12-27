@@ -6,13 +6,25 @@ export function useAudioRecorder() {
   const recorderRef = useRef(null)
   const streamRef = useRef(null)
 
-  const start = useCallback(async (duration = 5000) => {
+  const start = useCallback(async (duration = 10000) => {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('Microphone recording is not supported by this browser.')
     }
 
     setStatus('recording')
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    let stream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    } catch (error) {
+      setStatus('error')
+      if (error?.name === 'NotAllowedError' || error?.name === 'SecurityError') {
+        throw new Error('Microphone access is blocked. Allow it for this site in your browser settings, then reload.')
+      }
+      if (error?.name === 'NotFoundError') {
+        throw new Error('No microphone was found. Connect or enable a microphone, then try again.')
+      }
+      throw error
+    }
     streamRef.current = stream
     const mimeType = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4']
       .find(type => MediaRecorder.isTypeSupported(type))
@@ -53,8 +65,12 @@ export function useAudioRecorder() {
     if (recorderRef.current?.state !== 'inactive') recorderRef.current?.stop()
   }, [])
 
-  const send = useCallback(async (blob) => {
+  const send = useCallback(async (blob, schedule = {}) => {
     if (!blob) throw new Error('No audio recording is available.')
+    const deadline = schedule.deadline ? new Date(schedule.deadline) : null
+    if (deadline && Number.isNaN(deadline.getTime())) {
+      throw new Error('Choose a valid deadline date and time.')
+    }
     setStatus('sending')
     const form = new FormData()
     const extension = blob.type.includes('webm')
@@ -65,6 +81,10 @@ export function useAudioRecorder() {
           ? 'm4a'
           : 'wav'
     form.append('audio', blob, `recording.${extension}`)
+    if (deadline) form.append('due_at', deadline.toISOString())
+    if (schedule.timezone) form.append('timezone', schedule.timezone)
+    if (schedule.frequency) form.append('frequency', schedule.frequency)
+    if (schedule.weekdays) form.append('weekdays', JSON.stringify(schedule.weekdays))
     try {
       const response = await api.post('/voice/process', form)
       setStatus('done')
