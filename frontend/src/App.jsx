@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import api from './services/api'
 import {
   BarChart3, Bell, CalendarDays, Check, CheckCircle2, Clock,
@@ -270,7 +270,7 @@ function App() {
     }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const thread = chatThreadRef.current
     if (thread) thread.scrollTop = thread.scrollHeight
   }, [messages, aiBusy])

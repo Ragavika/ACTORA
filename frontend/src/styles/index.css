@@ -470,7 +470,7 @@ button:focus-visible, input:focus-visible {
 .conversation-rename-form { padding: 3px; display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) 28px 28px; gap: 3px; }
 .conversation-rename-form input { min-width: 0; height: 28px; padding: 0 6px; border: 1px solid #171717; font-size: 10px; }
 .conversation-empty { padding: 16px 8px; color: #77736b; font-size: 10px; line-height: 1.5; text-align: center; }
-.assistant-panel { flex: 1; min-height: 390px; display: flex; flex-direction: column; }
+.assistant-panel { flex: 1; height: min(62vh, 680px); min-height: 390px; display: flex; flex-direction: column; }
 .assistant-heading { min-height: 70px; }
 .assistant-heading > div { gap: 11px; }
 .assistant-heading > div > span:last-child { display: flex; flex-direction: column; gap: 3px; }
@@ -491,7 +491,7 @@ button:focus-visible, input:focus-visible {
 .assistant-content { flex: 1; min-height: 0; padding: 15px; display: flex; flex-direction: column; gap: 14px; }
 .chat-copy {
   flex: 1;
-  min-height: 230px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 13px;
@@ -687,9 +687,9 @@ button:focus-visible, input:focus-visible {
   .conversation-sidebar-heading { padding: 9px 10px; flex-direction: row; align-items: center; justify-content: space-between; }
   .conversation-new-button { min-height: 31px; padding: 0 9px; }
   .conversation-list { max-height: 132px; }
-  .assistant-panel { min-height: 430px; }
+  .assistant-panel { height: min(55vh, 540px); min-height: 430px; }
   .assistant-content { padding: 10px; }
-  .chat-copy { min-height: 290px; }
+  .chat-copy { min-height: 0; }
   .chat-bubble { max-width: 86%; font-size: 12px; }
   .suggestion-row { align-items: flex-start; }
   .suggestion-row > span { width: 100%; }
