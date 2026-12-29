@@ -213,10 +213,20 @@ by ACTORA.
 
 ## Deployment notes
 
-- Set `FRONTEND_URL` to the exact deployed frontend origin.
-- Set `APP_ENV=production` in the backend to enable the secure session-cookie
-  flag, and serve the frontend and API on the same site so the cookie is sent.
-- The frontend's `vercel.json` currently rewrites `/api/*` to the configured
-  backend deployment. Update that destination when deploying to a different
-  backend.
+- For the Vercel deployment, set `VITE_API_BASE_URL` in the frontend project to
+  the backend's absolute API URL, for example
+  `https://actora-tq6z.vercel.app/api`. Rebuild/redeploy the frontend after
+  changing this Vite build-time variable. This makes HTTP and WebSocket traffic
+  connect directly to the backend instead of relying on the frontend rewrite
+  for WebSocket upgrades.
+- In the backend project, set `FRONTEND_URL` to the exact deployed frontend
+  origin (for example `https://actora.vercel.app`), `APP_ENV=production`, and
+  `SARVAM_API_KEY`. The backend allows credentialed requests from this origin;
+  production auth cookies use `SameSite=None; Secure` for the cross-origin API
+  connection.
+- If using different Vercel domains, the browser may treat the backend cookie
+  as third-party and block it. For reliable production sign-in, prefer a custom
+  domain with frontend and API on the same site, or proxy both over one origin.
+- `frontend/vercel.json` remains an HTTP API rewrite fallback. Update its
+  destination if the backend deployment changes.
 - Do not commit `.env` files or API credentials.

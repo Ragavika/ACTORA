@@ -207,6 +207,21 @@ class AuthenticationTests(unittest.TestCase):
             401,
         )
 
+    def test_production_auth_cookies_support_cross_origin_backend(self):
+        with patch("app.api.routes.auth.settings.app_env", "production"):
+            registration = self.client.post(
+                "/api/auth/register",
+                json={"email": "cookie@example.com", "password": "cookie-password"},
+            )
+            self.assertEqual(registration.status_code, 200)
+            self.assertIn("samesite=none", registration.headers["set-cookie"].lower())
+            self.assertIn("secure", registration.headers["set-cookie"].lower())
+
+            logout = self.client.post("/api/auth/logout")
+            self.assertEqual(logout.status_code, 200)
+            self.assertIn("samesite=none", logout.headers["set-cookie"].lower())
+            self.assertIn("secure", logout.headers["set-cookie"].lower())
+
     def test_registration_rejects_duplicate_email_in_legacy_schema(self):
         with self.engine.begin() as connection:
             connection.execute(text("DROP TABLE users"))

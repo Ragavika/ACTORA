@@ -39,13 +39,14 @@ class UserResponse(BaseModel):
 
 
 def _set_session_cookie(response: Response, token: str) -> None:
+    secure_cookie = _secure_cookie()
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
         max_age=int(SESSION_DURATION.total_seconds()),
         httponly=True,
-        secure=_secure_cookie(),
-        samesite="lax",
+        secure=secure_cookie,
+        samesite="none" if secure_cookie else "lax",
         path="/api",
     )
 
@@ -128,6 +129,7 @@ def logout(
     session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
     db: Session = Depends(get_db),
 ):
+    secure_cookie = _secure_cookie()
     if session_token:
         auth_session = db.get(AuthSession, hash_session_token(session_token))
         if auth_session is not None:
@@ -137,7 +139,7 @@ def logout(
         key=SESSION_COOKIE_NAME,
         path="/api",
         httponly=True,
-        secure=_secure_cookie(),
-        samesite="lax",
+        secure=secure_cookie,
+        samesite="none" if secure_cookie else "lax",
     )
     return {"status": "success", "message": "Signed out"}
