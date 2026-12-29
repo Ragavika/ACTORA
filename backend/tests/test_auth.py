@@ -207,6 +207,31 @@ class AuthenticationTests(unittest.TestCase):
             401,
         )
 
+    def test_registration_rejects_duplicate_email_in_legacy_schema(self):
+        with self.engine.begin() as connection:
+            connection.execute(text("DROP TABLE users"))
+            connection.execute(text(
+                "CREATE TABLE users ("
+                "id VARCHAR(36) PRIMARY KEY, email VARCHAR(254) NOT NULL, "
+                "password_hash VARCHAR(256) NOT NULL, created_at DATETIME NOT NULL)"
+            ))
+
+        first_registration = self.client.post(
+            "/api/auth/register",
+            json={"email": "Same.Email@example.com", "password": "first-password"},
+        )
+        self.assertEqual(first_registration.status_code, 200, first_registration.text)
+
+        duplicate_registration = self.client.post(
+            "/api/auth/register",
+            json={"email": " same.email@EXAMPLE.com ", "password": "second-password"},
+        )
+        self.assertEqual(duplicate_registration.status_code, 409)
+        self.assertEqual(
+            duplicate_registration.json()["detail"],
+            "An account with this email already exists.",
+        )
+
     def test_recurring_occurrences_are_created_on_schedule_and_can_be_stopped(self):
         registration = self.client.post(
             "/api/auth/register",

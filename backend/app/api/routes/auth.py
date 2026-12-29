@@ -60,6 +60,12 @@ def register(
     response: Response,
     db: Session = Depends(get_db),
 ):
+    existing_user_id = db.scalar(
+        select(User.id).where(func.lower(User.email) == payload.email).limit(1)
+    )
+    if existing_user_id is not None:
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+
     is_first_user = db.scalar(select(func.count()).select_from(User)) == 0
     user = User(email=payload.email, password_hash=hash_password(payload.password))
     db.add(user)
