@@ -9,7 +9,7 @@ from app.api.routes.index import router as api_router
 from app.api.routes.tasks import router as tasks_router
 from app.core.config import settings
 from app.db.database import Base, SessionLocal, engine
-from app.db.migrations import ensure_user_ownership_columns
+from app.db.migrations import ensure_task_assistant_columns, ensure_user_ownership_columns
 from app.models import AuthSession, ChatMessage, Task, User
 from app.scheduler.recurring import materialize_due_occurrences
 
@@ -47,6 +47,7 @@ def create_database_tables():
     if engine is not None:
         Base.metadata.create_all(bind=engine)
         ensure_user_ownership_columns(engine)
+        ensure_task_assistant_columns(engine)
         scheduler.add_job(
             _materialize_due_occurrences,
             trigger="interval",

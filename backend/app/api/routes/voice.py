@@ -1,14 +1,29 @@
+import asyncio
+import base64
 import json
 from datetime import datetime, timezone
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 import httpx
+import websockets
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from sarvamai.core.api_error import ApiError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from starlette.websockets import WebSocketState
+from websockets.exceptions import WebSocketException
 
-from app.api.dependencies import get_current_user
-from app.db.database import get_db
+from app.api.dependencies import SESSION_COOKIE_NAME, get_current_user
+from app.db.database import SessionLocal, get_db
 from app.models import ChatConversation, ChatMessage, Task, User
 from app.services.stt import STTService
 from app.services.llm import LLMService
@@ -26,6 +41,150 @@ router = APIRouter()
 stt = STTService()
 llm = LLMService()
 tts = TTSService()
+
+REALTIME_LANGUAGES = {
+    "auto", "bn-IN", "en-IN", "gu-IN", "hi-IN", "kn-IN",
+    "ml-IN", "mr-IN", "od-IN", "pa-IN", "ta-IN", "te-IN",
+}
+REALTIME_MODES = {"transcribe", "translate", "verbatim", "translit", "codemix"}
+REALTIME_STREAM_TYPES = {"fast", "balanced", "simulated"}
+REALTIME_ALLOWED_ORIGINS = {
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "https://actora.vercel.app",
+}
+
+
+async def _send_realtime_error(ws: WebSocket, message: str) -> None:
+    await ws.send_json({
+        "event": "error",
+        "code": "proxy_error",
+        "is_fatal": True,
+        "message": message,
+    })
+
+
+def _event_name(raw: str | bytes) -> str | None:
+    try:
+        event = json.loads(raw).get("event")
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+        return None
+    return event if isinstance(event, str) else None
+
+
+async def _pump_realtime_audio(browser: WebSocket, sarvam) -> None:
+    browser_ended = asyncio.Event()
+
+    async def browser_to_sarvam() -> None:
+        while True:
+            message = await browser.receive()
+            if message["type"] == "websocket.disconnect":
+                return
+            audio = message.get("bytes")
+            text = message.get("text")
+            if audio:
+                await sarvam.send(json.dumps({
+                    "event": "audio_input",
+                    "audio": base64.b64encode(audio).decode("ascii"),
+                }))
+            elif text:
+                if _event_name(text) == "end":
+                    await sarvam.send(json.dumps({"event": "end"}))
+                    browser_ended.set()
+                    return
+
+    async def sarvam_to_browser() -> None:
+        async for raw in sarvam:
+            await browser.send_text(raw if isinstance(raw, str) else raw.decode())
+            if _event_name(raw) == "session.end":
+                return
+
+    to_sarvam = asyncio.create_task(browser_to_sarvam())
+    to_browser = asyncio.create_task(sarvam_to_browser())
+    try:
+        done, _ = await asyncio.wait(
+            {to_sarvam, to_browser},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if to_sarvam in done and browser_ended.is_set() and not to_browser.done():
+            try:
+                await asyncio.wait_for(to_browser, timeout=5)
+            except asyncio.TimeoutError:
+                pass
+        for task in done:
+            if not task.cancelled():
+                task.result()
+    finally:
+        for task in (to_sarvam, to_browser):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(to_sarvam, to_browser, return_exceptions=True)
+
+
+@router.websocket("/voice/transcribe")
+async def voice_transcribe(ws: WebSocket) -> None:
+    origin = ws.headers.get("origin", "").rstrip("/")
+    allowed_origins = REALTIME_ALLOWED_ORIGINS | {settings.frontend_url.rstrip("/")}
+    if origin not in allowed_origins:
+        await ws.close(code=1008)
+        return
+
+    await ws.accept()
+    if SessionLocal is None:
+        await _send_realtime_error(ws, "The database is not configured.")
+        await ws.close()
+        return
+    try:
+        with SessionLocal() as db:
+            get_current_user(
+                session_token=ws.cookies.get(SESSION_COOKIE_NAME),
+                db=db,
+            )
+    except HTTPException as error:
+        await _send_realtime_error(ws, error.detail)
+        await ws.close(code=4401)
+        return
+
+    if not settings.sarvam_api_key:
+        await _send_realtime_error(ws, "SARVAM_API_KEY is not set on the server.")
+        await ws.close()
+        return
+
+    params = {
+        "language_code": ws.query_params.get("language_code", "auto"),
+        "model": "saaras:v4",
+        "stream_type": ws.query_params.get("stream_type", "balanced"),
+        "mode": ws.query_params.get("mode", "transcribe"),
+        "encoding": "linear16",
+        "sample_rate": "16000",
+        "endpointing": "vad",
+    }
+    if (
+        params["language_code"] not in REALTIME_LANGUAGES
+        or params["mode"] not in REALTIME_MODES
+        or params["stream_type"] not in REALTIME_STREAM_TYPES
+    ):
+        await _send_realtime_error(ws, "Unsupported transcription options.")
+        await ws.close(code=1008)
+        return
+
+    url = f"{settings.sarvam_ws_url}?{urlencode(params)}"
+    try:
+        async with websockets.connect(
+            url,
+            additional_headers={"API-SUBSCRIPTION-KEY": settings.sarvam_api_key},
+        ) as sarvam:
+            await _pump_realtime_audio(ws, sarvam)
+    except (WebSocketException, OSError, asyncio.TimeoutError):
+        await _send_realtime_error(
+            ws,
+            "Could not connect to Sarvam real-time transcription. Check the API key and network, then try again.",
+        )
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if ws.client_state != WebSocketState.DISCONNECTED:
+            await ws.close()
 
 
 def _voice_response(

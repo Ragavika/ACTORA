@@ -13,6 +13,7 @@ def create_recurring_task(
     *,
     user_id: str,
     title: str,
+    description: str = "",
     priority: str,
     due_at: datetime,
     timezone_name: str,
@@ -43,6 +44,7 @@ def create_recurring_task(
     schedule = RecurringSchedule(
         user_id=user_id,
         title=title,
+        description=description,
         priority=priority,
         frequency=frequency,
         weekdays=",".join(str(day) for day in sorted(repeat_days)),
@@ -57,6 +59,7 @@ def create_recurring_task(
     task = Task(
         user_id=user_id,
         title=title,
+        description=description,
         priority=priority,
         due="Scheduled",
         due_at=utc_deadline,

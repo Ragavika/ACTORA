@@ -14,7 +14,7 @@ from app.api.routes.auth import router as auth_router
 from app.api.routes.tasks import router as tasks_router
 from app.api.routes.voice import router as voice_router
 from app.db.database import get_db
-from app.db.migrations import ensure_user_ownership_columns
+from app.db.migrations import ensure_task_assistant_columns, ensure_user_ownership_columns
 from app.models import Base, RecurringSchedule
 from app.scheduler.recurring import materialize_due_occurrences, next_occurrence
 
@@ -42,6 +42,7 @@ class AuthenticationTests(unittest.TestCase):
 
         Base.metadata.create_all(bind=self.engine)
         ensure_user_ownership_columns(self.engine)
+        ensure_task_assistant_columns(self.engine)
         self.session_factory = sessionmaker(bind=self.engine, expire_on_commit=False)
         app = FastAPI()
         app.include_router(auth_router, prefix="/api")
@@ -217,6 +218,7 @@ class AuthenticationTests(unittest.TestCase):
             "/api/tasks/recurring",
             json={
                 "title": "Water the plants",
+                "description": "Spend 30 minutes checking the soil and watering.",
                 "priority": "Medium",
                 "due_at": first_deadline.isoformat(),
                 "timezone": "UTC",
@@ -226,6 +228,10 @@ class AuthenticationTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
         schedule_id = response.json()["data"]["schedule"]["id"]
+        self.assertEqual(
+            response.json()["data"]["task"]["description"],
+            "Spend 30 minutes checking the soil and watering.",
+        )
         self.assertEqual(response.json()["data"]["task"]["recurrence_frequency"], "weekly")
 
         other_user = TestClient(self.client.app)
@@ -247,6 +253,10 @@ class AuthenticationTests(unittest.TestCase):
         tasks = self.client.get("/api/tasks").json()["data"]
         self.assertEqual(len(tasks), 2)
         self.assertTrue(all(task["recurrence_id"] == schedule_id for task in tasks))
+        self.assertTrue(all(
+            task["description"] == "Spend 30 minutes checking the soil and watering."
+            for task in tasks
+        ))
         self.assertTrue(all(task["state"] == "pending" for task in tasks))
 
         self.assertEqual(self.client.post(f"/api/tasks/recurring/{schedule_id}/stop").status_code, 200)
@@ -254,6 +264,110 @@ class AuthenticationTests(unittest.TestCase):
             schedule = db.get(RecurringSchedule, schedule_id)
             next_scheduled_time = schedule.next_occurrence_at
             self.assertEqual(materialize_due_occurrences(db, next_scheduled_time), 0)
+
+    def test_task_assistant_tracks_progress_and_isolated_from_regular_chat(self):
+        registration = self.client.post(
+            "/api/auth/register",
+            json={"email": "task-coach@example.com", "password": "coach-password"},
+        )
+        self.assertEqual(registration.status_code, 200)
+        task_response = self.client.post(
+            "/api/tasks",
+            json={
+                "title": "Learn Python",
+                "description": "Study for two hours every weekday at 7 PM.",
+            },
+        )
+        self.assertEqual(task_response.status_code, 200)
+        task = task_response.json()["data"]
+        self.assertEqual(task["description"], "Study for two hours every weekday at 7 PM.")
+
+        regular_conversation = self.client.post("/api/ai/conversations").json()["data"]
+        with (
+            patch("app.api.routes.ai.settings.sarvam_api_key", "test-key"),
+            patch(
+                "app.api.routes.ai.llm.generate",
+                new_callable=AsyncMock,
+                return_value={"choices": [{"message": {"content": "Let's make a plan."}}]},
+            ),
+        ):
+            regular_chat = self.client.post(
+                "/api/ai/chat",
+                json={
+                    "prompt": "Help me plan my week.",
+                    "conversation_id": regular_conversation["id"],
+                },
+            )
+        self.assertEqual(regular_chat.status_code, 200, regular_chat.text)
+
+        opened = self.client.post(f"/api/tasks/{task['id']}/assistant/open")
+        self.assertEqual(opened.status_code, 200, opened.text)
+        task_conversation_id = opened.json()["data"]["conversation"]["id"]
+        check_in = opened.json()["data"]["messages"][-1]["content"]
+        self.assertIn("how much time did you work", check_in)
+        self.assertNotIn(
+            task_conversation_id,
+            [conversation["id"] for conversation in self.client.get("/api/ai/conversations").json()["data"]],
+        )
+        self.assertEqual(len(self.client.get("/api/ai/history").json()["data"]), 2)
+
+        self.assertEqual(self.client.delete("/api/ai/history").status_code, 200)
+        self.assertEqual(self.client.get("/api/ai/history").json()["data"], [])
+        task_messages = self.client.get(
+            f"/api/ai/conversations/{task_conversation_id}/messages"
+        ).json()["data"]
+        self.assertEqual([message["content"] for message in task_messages], [check_in])
+
+        with (
+            patch("app.api.routes.ai.settings.sarvam_api_key", "test-key"),
+            patch(
+                "app.api.routes.ai.llm.generate",
+                new_callable=AsyncMock,
+                return_value={"choices": [{"message": {"content": "Nice progress. Review variables next."}}]},
+            ) as generate,
+        ):
+            progress_response = self.client.post(
+                "/api/ai/chat",
+                json={
+                    "prompt": "I practiced for 45 minutes and wrote a small script.",
+                    "conversation_id": task_conversation_id,
+                },
+            )
+        self.assertEqual(progress_response.status_code, 200, progress_response.text)
+        self.assertEqual(progress_response.json()["task_state"], "pending")
+        self.assertIn("Study for two hours every weekday at 7 PM", generate.await_args.args[0])
+        self.assertIn(check_in, generate.await_args.args[0])
+
+        stopped = self.client.post(
+            "/api/ai/chat",
+            json={"prompt": "stop this task", "conversation_id": task_conversation_id},
+        )
+        self.assertEqual(stopped.status_code, 200, stopped.text)
+        self.assertEqual(stopped.json()["task_state"], "done")
+        task_after_stop = self.client.get("/api/tasks").json()["data"][0]
+        self.assertEqual(task_after_stop["state"], "done")
+
+        messages_before_reopen = self.client.get(
+            f"/api/ai/conversations/{task_conversation_id}/messages"
+        ).json()["data"]
+        reopened = self.client.post(f"/api/tasks/{task['id']}/assistant/open")
+        messages_after_reopen = reopened.json()["data"]["messages"]
+        self.assertEqual(len(messages_after_reopen), len(messages_before_reopen))
+        self.assertIn("marked complete", messages_after_reopen[-1]["content"])
+        self.assertEqual(
+            self.client.post(
+                "/api/ai/chat",
+                json={"prompt": "How do I continue?", "conversation_id": task_conversation_id},
+            ).status_code,
+            409,
+        )
+        self.assertEqual(self.client.delete(f"/api/tasks/{task['id']}").status_code, 200)
+        self.assertEqual(
+            self.client.get(
+                f"/api/ai/conversations/{task_conversation_id}/messages"
+            ).status_code,
+            404,
+        )
 
     def test_recurrence_calculates_common_calendar_patterns(self):
         weekly = SimpleNamespace(

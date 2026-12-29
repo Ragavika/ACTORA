@@ -1,175 +1,222 @@
 # ACTORA
-## Problem Statement
-Procrastination is a common barrier to productivity. ACTORA helps users overcome it by converting natural language instructions and voice commands into actionable tasks, structured plans, scheduled reminders, and executable actions.
 
-## Proposed Solution
-An AI-powered personal action agent that uses Sarvam AI for natural language understanding, reasoning, speech recognition, and voice responses. Users interact via "Describe a Goal" and "Voice to Action" features.
+ACTORA is an AI-powered task and progress assistant. Add tasks by typing or
+speaking, organize them with descriptions and deadlines, and use the assistant
+for general help or ongoing, task-specific progress coaching.
 
-## Technology Stack
-- Frontend: React, Vite, JavaScript, Tailwind CSS, React Router, Axios, Lucide React
-- Backend: Python, FastAPI, Uvicorn, Pydantic, Pydantic Settings
-- Database: PostgreSQL, SQLAlchemy 2.x, Alembic, Psycopg 3
-- AI Integration: Sarvam 105B, Sarvam Saaras, Sarvam Bulbul
-- Task Scheduling: APScheduler
+## Features
 
-## Folder Structure
-```
-actora/
-├── frontend/
-│   ├── src/
-│   │   ├── assets/
-│   │   ├── components/common/
-│   │   ├── components/layout/
-│   │   ├── pages/
-│   │   ├── hooks/
-│   │   ├── services/
-│   │   ├── context/
-│   │   ├── utils/
-│   │   └── styles/
-│   ├── index.html
-│   ├── main.jsx
-│   ├── App.jsx
-│   ├── package.json
-│   ├── vite.config.js
-│   ├── tailwind.config.js
-│   ├── postcss.config.js
-│   └── .env.example
-├── backend/
-│   ├── app/
-│   │   ├── __init__.py
-│   │   ├── main.py
-│   │   ├── api/routes/
-│   │   ├── core/config.py
-│   │   ├── db/database.py
-│   │   ├── models/
-│   │   ├── schemas/
-│   │   ├── services/
-│   │   ├── agents/
-│   │   ├── tools/
-│   │   ├── scheduler/
-│   │   ├── middleware/
-│   │   └── utils/
-│   ├── tests/
-│   ├── alembic/
-│   ├── requirements.txt
-│   └── .env.example
-├── .gitignore
-└── README.md
+- Account registration, login, and logout with private, per-account data.
+- Task create, read, update, and delete (CRUD), including descriptions,
+  priorities, completion status, and deadlines.
+- Live speech-to-text task entry through an authenticated backend WebSocket
+  proxy. Microphone audio is streamed to Sarvam and is not saved by ACTORA.
+- General AI assistant with saved, reopenable, renameable, and deletable chats.
+- A separate progress chat for each task. Opening it asks for a progress
+  update; the assistant uses the task description and prior progress. Say
+  “stop this task” to mark it complete. No scheduled task-chat check-ins are
+  sent.
+- Daily, weekday, weekly, and monthly recurring tasks. The backend scheduler
+  creates each occurrence and preserves the scheduled local time across
+  daylight-saving changes where possible.
+- A timeline for upcoming deadlines and optional browser reminders while the
+  app is open.
+- An optional audio-processing API that can transcribe an uploaded recording,
+  make a task, and return a spoken response.
+
+## Technology and dependencies
+
+The dependency manifests are the source of truth. These are the direct
+dependencies currently used by the project.
+
+### Backend (`backend/requirements.txt`)
+
+```text
+fastapi>=0.111.0
+uvicorn[standard]>=0.29.0
+sqlalchemy>=2.0.0
+psycopg[binary]>=3.2.0
+alembic>=1.13.0
+pydantic>=2.7.0
+pydantic-settings>=2.1.0
+python-dotenv>=1.0.0
+python-multipart>=0.0.9
+httpx>=0.27.0
+apscheduler>=3.10.0
+sarvamai>=0.1.52
+websockets>=14.0
 ```
 
-## Installation Instructions
+FastAPI and Uvicorn serve the API; SQLAlchemy and Psycopg connect to
+PostgreSQL; Pydantic validates requests and loads settings; APScheduler
+materializes recurring tasks; Sarvam AI and `websockets` provide the AI and
+real-time speech integrations. Alembic is included for migration tooling.
 
-### Prerequisites
-- Windows 11
-- Python 3.12+
-- Node.js 18+
-- npm
-- Git
-- PostgreSQL
+### Frontend (`frontend/package.json`)
 
-### Backend Setup
-1. Navigate to the backend directory:
-   ```powershell
-   cd D:\sarvam\actora\backend
-   ```
-2. Create and activate the virtual environment:
-   ```powershell
-   python -m venv .venv
-   .venv\Scripts\activate
-   ```
-3. Install dependencies:
-   ```powershell
-   pip install -r requirements.txt
-   ```
+Runtime dependencies:
 
-### Frontend Setup
-1. Navigate to the frontend directory:
-   ```powershell
-   cd D:\sarvam\actora\frontend
-   ```
-2. Install dependencies:
-   ```powershell
-   npm install
-   ```
+```text
+react ^18.3.1
+react-dom ^18.3.1
+react-router-dom ^6.24.1
+axios ^1.7.7
+lucide-react ^0.400.0
+```
 
-## Environment Variable Configuration
-Create `backend/.env` locally and set `DATABASE_URL` to
-`postgresql+psycopg://USER:PASSWORD@localhost:5432/actora`, replacing the
-placeholders with your PostgreSQL user and password. URL-encode special
-characters in the password. Set `SARVAM_API_KEY` if you use AI/voice features.
-Do not commit `.env`. The backend creates the task and chat-history tables on
-startup.
+Development and build dependencies:
 
-For local development, the frontend defaults to the backend on port 8001 using
-the current page's hostname. If setting `VITE_API_BASE_URL` in `frontend/.env`,
-use the same hostname for frontend and backend (both `localhost` or both
-`127.0.0.1`) so the session cookie remains same-site. Restart Vite after
-changing frontend environment variables.
-When deploying, set the backend's `FRONTEND_URL` to the frontend's deployed
-origin so browser requests pass CORS checks.
+```text
+@types/react ^18.3.3
+@types/react-dom ^18.3.0
+@vitejs/plugin-react ^4.3.0
+autoprefixer ^10.4.20
+postcss ^8.4.47
+tailwindcss ^3.4.14
+vite ^5.4.0
+```
 
-Users can create an account with an email and password, then log in and out.
-Passwords are stored as PBKDF2 hashes and the browser receives a seven-day,
-HTTP-only session cookie. Tasks, chat history, and voice-created tasks are
-isolated by account. The first account created claims existing anonymous tasks
-and chat history; later accounts start with their own private data.
+Install the declared dependencies with `pip install -r requirements.txt` and
+`npm install`; do not install the individual packages manually.
 
-The session cookie is same-site. For production, serve the frontend and API
-from the same site (for example, proxy `/api` through the frontend domain) so
-browsers will send the cookie. Set `FRONTEND_URL` to the exact frontend origin.
-Set `APP_ENV=production` in the backend deployment to enable the cookie's
-`Secure` flag.
+## Prerequisites
 
-The Vercel frontend project should use `frontend/` as its Root Directory. Its
-`vercel.json` proxies `/api/*` to the FastAPI deployment, and production
-frontend requests use the same-origin `/api` path so the session cookie works.
-Update the rewrite destination if the backend's Vercel domain changes.
+- Python 3.10 or newer.
+- Node.js 18 or newer and npm.
+- PostgreSQL.
+- A Sarvam API key for AI chat and voice features.
 
-AI chat history is saved as separate conversations. The existing single chat
-is retained as “Previous chat”; conversations can be reopened, renamed, or
-deleted from the assistant's chat list.
+## Setup
 
-Tasks, text chat messages, and voice transcripts are stored in PostgreSQL. Raw
-audio recordings are held temporarily in memory for transcription and are not
-saved to disk or to the database.
+Commands below use PowerShell and paths relative to the repository root. Start
+the backend and frontend in separate terminals.
 
-Tasks can have a date-and-time deadline and appear chronologically on the
-Timeline page. Repeat schedules support daily, weekdays, selected weekdays, and
-monthly patterns. Each scheduled occurrence is saved as a separate task, even
-if an earlier occurrence is unfinished; stopping a schedule keeps existing
-tasks and prevents future ones. Recurrences preserve their local wall-clock
-time across daylight-saving changes when possible. A spring-forward time that
-does not exist moves forward by the daylight-saving gap; an ambiguous
-fall-back time uses its first occurrence. Monthly dates that do not exist in a
-shorter month use that month's last day.
+### 1. Create a PostgreSQL database
 
-Browser deadline reminders require notification permission and only work while
-ACTORA is open. When enabled, a reminder is sent during the five minutes before
-the deadline. The backend scheduler stores recurring occurrences, so normal
-recurrence creation does not depend on the browser being open.
+Start PostgreSQL, connect with your PostgreSQL account, and create the app
+database:
 
-## Frontend Execution Instructions
+```sql
+CREATE DATABASE actora;
+```
+
+### 2. Configure and install the backend
+
+From the repository root:
+
 ```powershell
-cd D:\sarvam\actora\frontend
+cd backend
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+Edit `backend/.env` and set at least:
+
+```dotenv
+APP_ENV=development
+DATABASE_URL=postgresql+psycopg://YOUR_DB_USER:YOUR_DB_PASSWORD@localhost:5432/actora
+SARVAM_API_KEY=YOUR_SARVAM_API_KEY
+FRONTEND_URL=http://localhost:5173
+```
+
+URL-encode special characters in the database password. The other Sarvam
+settings have defaults in `backend/.env.example`: API and real-time WebSocket
+URLs, chat/STT/TTS model names, and the TTS speaker. Keep `.env` private and
+never put the Sarvam key in frontend code or commit it.
+
+Start the backend from the `backend` directory:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8001
+```
+
+The app creates its tables and applies compatibility updates at startup. API
+documentation is available at [http://localhost:8001/docs](http://localhost:8001/docs).
+
+### 3. Install and start the frontend
+
+In another terminal, from the repository root:
+
+```powershell
+cd frontend
+npm install
+Copy-Item .env.example .env
 npm run dev
 ```
 
-## Backend Execution Instructions
+Open [http://localhost:5173](http://localhost:5173). The example frontend
+configuration uses `http://localhost:8001/api`. Use `localhost` consistently
+for both frontend and backend (or consistently use `127.0.0.1`) so the
+browser's session cookie stays on the same host. Microphone access requires
+localhost or HTTPS.
+
+## Common commands
+
+Run these from the corresponding directory.
+
+### Backend (`backend/`)
+
 ```powershell
-cd D:\sarvam\actora\backend
-.venv\Scripts\activate
-uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
+# Activate the virtual environment if it is not already active
+.\.venv\Scripts\Activate.ps1
+
+# Run the API with automatic reload
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8001
+
+# Run backend tests
+python -m unittest discover -s tests
+
+# Compile-check Python source and tests
+python -m compileall -q app tests
 ```
 
-## Current Implementation Status
-- React dashboard with persistent task management and AI chat history.
-- Individual account registration, login, logout, and private task/chat data.
-- Deadline timeline, daily/weekday/weekly/monthly recurrence, and stop controls.
-- Optional browser reminders while the app is open.
-- Separate, saved AI conversations with rename and delete controls.
-- FastAPI backend with PostgreSQL persistence for tasks, chats, and voice transcripts.
-- Sarvam 105B chat, Saaras v4 speech-to-text, and Bulbul v4-flash text-to-speech.
-- Voice recordings are not retained after processing.
+### Frontend (`frontend/`)
 
-## Verification
-Run the backend and frontend as described above. Visit `http://localhost:8001/docs` for Swagger UI.
+```powershell
+# Start the Vite development server
+npm run dev
+
+# Create a production build
+npm run build
+
+# Preview a production build locally
+npm run preview
+```
+
+## Voice-to-task options
+
+Live transcription is provided at `/api/voice/transcribe`; the browser sends
+audio through the authenticated backend so the Sarvam API key stays server-side.
+The WebSocket accepts `language_code` (`auto`, `bn-IN`, `en-IN`, `gu-IN`,
+`hi-IN`, `kn-IN`, `ml-IN`, `mr-IN`, `od-IN`, `pa-IN`, `ta-IN`, or `te-IN`),
+`mode` (`transcribe`, `translate`, `verbatim`, `translit`, or `codemix`), and
+`stream_type` (`fast`, `balanced`, or `simulated`).
+
+The optional uploaded-audio endpoint is `POST /api/voice/process`. It can
+transcribe audio, create a task or recurring task, and return generated speech.
+
+## Data and privacy
+
+Passwords are stored as PBKDF2 hashes. The browser receives a seven-day,
+HTTP-only session cookie. Tasks and chats are scoped to the signed-in account.
+The first account created in a database claims any pre-existing anonymous task
+and chat data; subsequent accounts get their own data.
+
+Task progress chats are distinct from general assistant conversations. Clearing
+general chat history does not remove task progress; deleting a task removes its
+associated progress chat. Live microphone audio is streamed and is not retained
+by ACTORA.
+
+## Deployment notes
+
+- Set `FRONTEND_URL` to the exact deployed frontend origin.
+- Set `APP_ENV=production` in the backend to enable the secure session-cookie
+  flag, and serve the frontend and API on the same site so the cookie is sent.
+- The frontend's `vercel.json` currently rewrites `/api/*` to the configured
+  backend deployment. Update that destination when deploying to a different
+  backend.
+- Do not commit `.env` files or API credentials.

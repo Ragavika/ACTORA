@@ -39,6 +39,7 @@ class RecurringSchedule(Base):
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     title: Mapped[str] = mapped_column(String(500), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     priority: Mapped[str] = mapped_column(String(16), nullable=False, default="Medium")
     frequency: Mapped[str] = mapped_column(String(16), nullable=False)
     weekdays: Mapped[str] = mapped_column(String(20), nullable=False, default="")
@@ -63,6 +64,7 @@ class Task(Base):
         ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
     )
     title: Mapped[str] = mapped_column(String(500), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     priority: Mapped[str] = mapped_column(String(16), nullable=False, default="Medium")
     due: Mapped[str] = mapped_column(String(80), nullable=False, default="Today")
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
@@ -82,6 +84,9 @@ class ChatConversation(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     user_id: Mapped[str] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    task_id: Mapped[str | None] = mapped_column(
+        ForeignKey("tasks.id", ondelete="CASCADE"), nullable=True, unique=True
     )
     title: Mapped[str] = mapped_column(String(120), nullable=False, default="New chat")
     created_at: Mapped[datetime] = mapped_column(

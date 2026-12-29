@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models import ChatConversation, ChatMessage
@@ -53,7 +53,10 @@ def list_chat_conversations(db: Session, user_id: str) -> list[ChatConversation]
     return list(
         db.scalars(
             select(ChatConversation)
-            .where(ChatConversation.user_id == user_id)
+                .where(
+                    ChatConversation.user_id == user_id,
+                    ChatConversation.task_id.is_(None),
+                )
             .order_by(ChatConversation.updated_at.desc(), ChatConversation.created_at.desc())
         ).all()
     )
@@ -108,16 +111,39 @@ def save_chat_turn(
 
 
 def list_chat_messages(db: Session, user_id: str) -> list[ChatMessage]:
+    regular_conversations = select(ChatConversation.id).where(
+        ChatConversation.user_id == user_id,
+        ChatConversation.task_id.is_(None),
+    )
     return list(
         db.scalars(
             select(ChatMessage)
-            .where(ChatMessage.user_id == user_id)
+            .where(
+                ChatMessage.user_id == user_id,
+                or_(
+                    ChatMessage.conversation_id.is_(None),
+                    ChatMessage.conversation_id.in_(regular_conversations),
+                ),
+            )
             .order_by(ChatMessage.created_at, ChatMessage.id)
         ).all()
     )
 
 
 def clear_chat_messages(db: Session, user_id: str) -> None:
-    db.execute(delete(ChatMessage).where(ChatMessage.user_id == user_id))
-    db.execute(delete(ChatConversation).where(ChatConversation.user_id == user_id))
+    task_conversations = select(ChatConversation.id).where(
+        ChatConversation.user_id == user_id,
+        ChatConversation.task_id.is_not(None),
+    )
+    db.execute(delete(ChatMessage).where(
+        ChatMessage.user_id == user_id,
+        or_(
+            ChatMessage.conversation_id.is_(None),
+            ~ChatMessage.conversation_id.in_(task_conversations),
+        ),
+    ))
+    db.execute(delete(ChatConversation).where(
+        ChatConversation.user_id == user_id,
+        ChatConversation.task_id.is_(None),
+    ))
     db.commit()

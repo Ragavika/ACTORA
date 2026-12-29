@@ -67,6 +67,7 @@ def materialize_due_occurrences(db: Session, now: datetime | None = None) -> int
             db.add(Task(
                 user_id=schedule.user_id,
                 title=schedule.title,
+                description=schedule.description,
                 priority=schedule.priority,
                 due="Scheduled",
                 due_at=occurrence,

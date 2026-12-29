@@ -58,3 +58,43 @@ def ensure_user_ownership_columns(engine: Engine) -> None:
             'CREATE UNIQUE INDEX IF NOT EXISTS "uq_tasks_recurrence_occurrence" '
             'ON "tasks" (recurrence_id, occurrence_at)'
         ))
+
+
+def ensure_task_assistant_columns(engine: Engine) -> None:
+    additions = {
+        "tasks": {"description": "TEXT NOT NULL DEFAULT ''"},
+        "recurring_schedules": {"description": "TEXT NOT NULL DEFAULT ''"},
+        "chat_conversations": {
+            "task_id": "VARCHAR(36) REFERENCES tasks(id) ON DELETE CASCADE",
+        },
+    }
+    with engine.begin() as connection:
+        existing_tables = set(inspect(connection).get_table_names())
+        for table_name, columns_to_add in additions.items():
+            if table_name not in existing_tables:
+                continue
+            existing_columns = {
+                column["name"] for column in inspect(connection).get_columns(table_name)
+            }
+            for column_name, column_type in columns_to_add.items():
+                if column_name not in existing_columns:
+                    connection.execute(text(
+                        f'ALTER TABLE "{table_name}" ADD COLUMN "{column_name}" {column_type}'
+                    ))
+
+        if "chat_conversations" in existing_tables:
+            inspector = inspect(connection)
+            has_task_unique_constraint = any(
+                item.get("column_names") == ["task_id"]
+                for item in inspector.get_unique_constraints("chat_conversations")
+            )
+            has_task_unique_index = any(
+                item.get("unique")
+                and item.get("column_names") == ["task_id"]
+                for item in inspector.get_indexes("chat_conversations")
+            )
+            if not has_task_unique_constraint and not has_task_unique_index:
+                connection.execute(text(
+                    'CREATE UNIQUE INDEX IF NOT EXISTS "uq_chat_conversations_task_id" '
+                    'ON "chat_conversations" (task_id) WHERE task_id IS NOT NULL'
+                ))

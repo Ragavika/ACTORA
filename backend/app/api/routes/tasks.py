@@ -4,12 +4,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user
 from app.db.database import get_db
-from app.models import RecurringSchedule, Task, User
+from app.models import ChatConversation, ChatMessage, RecurringSchedule, Task, User
+from app.services.chat_history import list_conversation_messages
 from app.services.task_scheduling import create_recurring_task as build_recurring_task
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
@@ -17,6 +18,7 @@ router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 class TaskCreate(BaseModel):
     title: str = Field(min_length=1, max_length=500)
+    description: str = Field(default="", max_length=4000)
     priority: Literal["High", "Medium", "Low"] = "Medium"
     due: str = Field(default="Today", max_length=80)
     due_at: datetime | None = None
@@ -29,9 +31,15 @@ class TaskCreate(BaseModel):
             raise ValueError("Deadline must include a timezone.")
         return value.astimezone(timezone.utc) if value is not None else None
 
+    @field_validator("description")
+    @classmethod
+    def strip_description(cls, value: str) -> str:
+        return value.strip()
+
 
 class TaskUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=500)
+    description: str | None = Field(default=None, max_length=4000)
     priority: Literal["High", "Medium", "Low"] | None = None
     due: str | None = Field(default=None, max_length=80)
     due_at: datetime | None = None
@@ -44,9 +52,15 @@ class TaskUpdate(BaseModel):
             raise ValueError("Deadline must include a timezone.")
         return value.astimezone(timezone.utc) if value is not None else None
 
+    @field_validator("description")
+    @classmethod
+    def strip_description(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
+
 
 class RecurringTaskCreate(BaseModel):
     title: str = Field(min_length=1, max_length=500)
+    description: str = Field(default="", max_length=4000)
     priority: Literal["High", "Medium", "Low"] = "Medium"
     due_at: datetime
     timezone: str = Field(min_length=1, max_length=64)
@@ -76,10 +90,16 @@ class RecurringTaskCreate(BaseModel):
             raise ValueError("Weekdays must be unique values from 0 to 6.")
         return sorted(value)
 
+    @field_validator("description")
+    @classmethod
+    def strip_description(cls, value: str) -> str:
+        return value.strip()
+
 
 class TaskResponse(BaseModel):
     id: str
     title: str
+    description: str = ""
     priority: str
     due: str
     due_at: datetime | None = None
@@ -114,6 +134,7 @@ def serialize_task(task: Task, schedule: RecurringSchedule | None = None) -> Tas
     return TaskResponse(
         id=task.id,
         title=task.title,
+        description=task.description,
         priority=task.priority,
         due=task.due,
         due_at=due_at,
@@ -164,6 +185,7 @@ async def create_recurring_task(
         db,
         user_id=user.id,
         title=payload.title,
+        description=payload.description,
         priority=payload.priority,
         due_at=payload.due_at,
         timezone_name=payload.timezone,
@@ -200,6 +222,77 @@ async def stop_recurring_task(
     schedule.active = False
     db.commit()
     return {"status": "success", "data": {"id": schedule.id, "active": schedule.active}}
+
+
+@router.post("/{task_id}/assistant/open")
+async def open_task_assistant(
+    task_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    task = get_user_task(db, task_id, user.id)
+    conversation = db.scalar(
+        select(ChatConversation).where(
+            ChatConversation.task_id == task.id,
+            ChatConversation.user_id == user.id,
+        )
+    )
+    if conversation is None:
+        conversation = ChatConversation(
+            user_id=user.id,
+            task_id=task.id,
+            title=f"Progress: {task.title}"[:120],
+        )
+        db.add(conversation)
+        db.flush()
+
+    messages = list_conversation_messages(db, conversation.id)
+    if task.state == "done":
+        has_completion_message = any(
+            message.role == "assistant" and "marked complete" in message.content.casefold()
+            for message in messages
+        )
+        if not has_completion_message:
+            db.add(ChatMessage(
+                user_id=user.id,
+                conversation_id=conversation.id,
+                role="assistant",
+                content=f'"{task.title}" is already marked complete. Progress check-ins have stopped.',
+                source="task",
+            ))
+    else:
+        db.add(ChatMessage(
+            user_id=user.id,
+            conversation_id=conversation.id,
+            role="assistant",
+            content=(
+                f'Quick check-in: how much time did you work on "{task.title}" '
+                "since your last update, and what did you focus on? "
+                "I will help you track progress and plan the next step. "
+                'Say "stop this task" when you are ready to mark it complete.'
+            ),
+            source="task",
+        ))
+    conversation.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(conversation)
+    messages = list_conversation_messages(db, conversation.id)
+    return {
+        "status": "success",
+        "data": {
+            "conversation": {"id": conversation.id, "title": conversation.title},
+            "messages": [
+                {
+                    "id": message.id,
+                    "role": message.role,
+                    "content": message.content,
+                    "source": message.source,
+                    "created_at": message.created_at.isoformat(),
+                }
+                for message in messages
+            ],
+        },
+    }
 
 
 def get_user_task(db: Session, task_id: str, user_id: str) -> Task:
@@ -244,6 +337,17 @@ async def delete_task(
 ):
     task = get_user_task(db, task_id, user.id)
     deleted = serialize_task(task, get_task_schedule(db, task, user.id))
+    task_conversations = select(ChatConversation.id).where(
+        ChatConversation.task_id == task.id,
+        ChatConversation.user_id == user.id,
+    )
+    db.execute(delete(ChatMessage).where(
+        ChatMessage.conversation_id.in_(task_conversations)
+    ))
+    db.execute(delete(ChatConversation).where(
+        ChatConversation.task_id == task.id,
+        ChatConversation.user_id == user.id,
+    ))
     db.delete(task)
     db.commit()
     return {"status": "success", "data": deleted}
