@@ -227,6 +227,7 @@ by ACTORA.
 - If using different Vercel domains, the browser may treat the backend cookie
   as third-party and block it. For reliable production sign-in, prefer a custom
   domain with frontend and API on the same site, or proxy both over one origin.
-- `frontend/vercel.json` remains an HTTP API rewrite fallback. Update its
-  destination if the backend deployment changes.
+- `frontend/vercel.json` proxies `/api/*` to the backend and rewrites frontend
+  routes to the SPA entry point. Update the API destination if the backend
+  deployment changes.
 - Do not commit `.env` files or API credentials.
