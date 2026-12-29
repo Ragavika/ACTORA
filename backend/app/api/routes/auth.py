@@ -52,7 +52,10 @@ def _set_session_cookie(response: Response, token: str) -> None:
 
 
 def _secure_cookie() -> bool:
-    return settings.app_env.lower() not in {"development", "dev", "test", "local"}
+    return (
+        settings.vercel_env.lower() in {"production", "preview"}
+        or settings.app_env.lower() not in {"development", "dev", "test", "local"}
+    )
 
 
 @router.post("/register")

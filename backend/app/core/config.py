@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     )
     app_name: str = "ACTORA"
     app_env: str = "development"
+    vercel_env: str = ""
     debug: bool = True
     database_url: str = ""
     sarvam_base_url: str = "https://api.sarvam.ai/v1"

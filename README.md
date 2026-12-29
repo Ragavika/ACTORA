@@ -221,8 +221,9 @@ by ACTORA.
   for WebSocket upgrades.
 - In the backend project, set `FRONTEND_URL` to the exact deployed frontend
   origin (for example `https://actora.vercel.app`), `APP_ENV=production`, and
-  `SARVAM_API_KEY`. The backend allows credentialed requests from this origin;
-  production auth cookies use `SameSite=None; Secure` for the cross-origin API
+  `SARVAM_API_KEY`. On Vercel, the backend also recognizes `VERCEL_ENV=production`
+  or `preview`. The backend allows credentialed requests from this origin;
+  deployed auth cookies use `SameSite=None; Secure` for the cross-origin API
   connection.
 - If using different Vercel domains, the browser may treat the backend cookie
   as third-party and block it. For reliable production sign-in, prefer a custom
